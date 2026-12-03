@@ -3,6 +3,7 @@ import java.util.List;
 import java.util.Map;
 
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.geometry.Insets;
@@ -33,6 +34,8 @@ import javafx.scene.shape.Circle;
 import javafx.scene.shape.ArcType;
 import javafx.stage.Stage;
 import javafx.stage.Screen;
+import javafx.animation.PauseTransition;
+import javafx.util.Duration;
 
 /**
  * Displays a Connect Four board and forwards player clicks to GameEngine.
@@ -53,15 +56,14 @@ public class ConnectFourGUI extends Application {
     // The result layer shares the board's space instead of opening another window.
     private final StackPane resultOverlay = new StackPane();
     private int hoveredColumn = -1;
-    // Status shows the next player; feedback explains the most recent action.
-    private final Label status = new Label();
-    private final Label feedback = new Label("Click a column to drop a token.");
 
-    private int searchDepth = 6; // Default search depth for AI moves
+    private double timeLimit = 2; // Default time limit AI moves
     private boolean resultShown;
+    private boolean aiThinking;
     private final RadioButton aiOpponent = new RadioButton("AI opponent");
     private final RadioButton humanOpponent = new RadioButton("Human opponent");
     private final BooleanProperty gameStarted = new SimpleBooleanProperty(false);
+    private final Label aiThinkingLabel = new Label("AI is thinking ...");
 
     public ConnectFourGUI() {
         tokenColors.put(Token.RED, "#dc143c");
@@ -125,20 +127,20 @@ public class ConnectFourGUI extends Application {
         Slider columnsSlider = new Slider(4, 12, engine.getBoard().getNumColumns());
         Slider connectSlider = new Slider(3,
             Math.min(engine.getBoard().getNumRows(), engine.getBoard().getNumColumns()), 4);
-        Slider depthSlider = new Slider(2, 15, searchDepth);
+        Slider timeSlider = new Slider(0.1, 5, timeLimit);
         Label rowsValue = new Label();
         Label columnsValue = new Label();
         Label connectValue = new Label();
-        Label depthValue = new Label();
-        configureSlider(rowsSlider);
-        configureSlider(columnsSlider);
-        configureSlider(connectSlider);
-        configureSlider(depthSlider);
+        Label timeValue = new Label();
+        configureSlider(rowsSlider, true);
+        configureSlider(columnsSlider, true);
+        configureSlider(connectSlider, true);
+        configureSlider(timeSlider, false);
         Runnable updateSliderLabels = () -> {
             rowsValue.setText(Integer.toString((int) Math.round(rowsSlider.getValue())));
             columnsValue.setText(Integer.toString((int) Math.round(columnsSlider.getValue())));
             connectValue.setText(Integer.toString((int) Math.round(connectSlider.getValue())));
-            depthValue.setText(Integer.toString((int) Math.round(depthSlider.getValue())));
+            timeValue.setText(Double.toString(Math.round(timeSlider.getValue() * 100) / 100.0));
         };
         Runnable updateConnectRange = () -> {
             double maximum = Math.min(rowsSlider.getValue(), columnsSlider.getValue());
@@ -146,29 +148,30 @@ public class ConnectFourGUI extends Application {
             if (connectSlider.getValue() > maximum) connectSlider.setValue(maximum);
             updateSliderLabels.run();
         };
-        Runnable updateSearchDepth = () -> {
-            searchDepth = (int) Math.round(depthSlider.getValue());
+        Runnable updateTimeLimit = () -> {
+            timeLimit = timeSlider.getValue();
             updateSliderLabels.run();
         };
         rowsSlider.valueProperty().addListener((observable, oldValue, newValue) -> updateConnectRange.run());
         columnsSlider.valueProperty().addListener((observable, oldValue, newValue) -> updateConnectRange.run());
         connectSlider.valueProperty().addListener((observable, oldValue, newValue) -> updateSliderLabels.run());
-        depthSlider.valueProperty().addListener((observable, oldValue, newValue) -> updateSearchDepth.run());
+        timeSlider.valueProperty().addListener((observable, oldValue, newValue) -> updateTimeLimit.run());
         updateSliderLabels.run();
-        VBox depthControls = new VBox(10,
-            new HBox(8, new Label("Search depth"), depthValue), depthSlider);
+        VBox timeControls = new VBox(10,
+            new HBox(8, new Label("AI time limit"), timeValue), timeSlider);
         // Unmanaged controls take up no space when playing another human.
-        depthControls.visibleProperty().bind(aiOpponent.selectedProperty());
-        depthControls.managedProperty().bind(depthControls.visibleProperty());
+        timeControls.visibleProperty().bind(aiOpponent.selectedProperty());
+        timeControls.managedProperty().bind(timeControls.visibleProperty());
         // Stack each option vertically to fit the narrower left column.
         VBox dimensionControls = new VBox(10,
             new HBox(8, new Label("Rows"), rowsValue), rowsSlider,
             new HBox(8, new Label("Columns"), columnsValue), columnsSlider,
             new HBox(8, new Label("Connect"), connectValue), connectSlider,
-            depthControls
+            timeControls
         );
         Button applyDimensions = new Button("Apply size");
         applyDimensions.setOnAction(event -> {
+            if (aiThinking) return;
             int rows = (int) Math.round(rowsSlider.getValue());
             int columns = (int) Math.round(columnsSlider.getValue());
             int connect = (int) Math.round(connectSlider.getValue());
@@ -178,7 +181,6 @@ public class ConnectFourGUI extends Application {
             resultShown = false;
             gameStarted.set(false);
             hideGameResult();
-            feedback.setText("Click a column to drop a token.");
             buildBoard();
             refreshBoard();
             resizeToFitBoard(stage);
@@ -186,12 +188,10 @@ public class ConnectFourGUI extends Application {
         
         buildBoard();
 
-        VBox options = new VBox(10, reset, status, opponentControls,
-                dimensionControls, applyDimensions, feedback);
+        VBox options = new VBox(10, reset, opponentControls,
+                dimensionControls, applyDimensions);
         options.setMinWidth(0);
         options.setPrefWidth(180);
-        status.setWrapText(true);
-        feedback.setWrapText(true);
 
         // Keep larger boards accessible without pushing the options out of view.
         ScrollPane boardPane = new ScrollPane(grid);
@@ -204,7 +204,20 @@ public class ConnectFourGUI extends Application {
         resultOverlay.managedProperty().bind(resultOverlay.visibleProperty());
         resultOverlay.setPadding(new Insets(24));
         resultOverlay.setStyle("-fx-background-color: rgba(12, 25, 45, 0.55);");
-        StackPane boardArea = new StackPane(boardPane, resultOverlay);
+
+        aiThinkingLabel.setVisible(false);
+        aiThinkingLabel.setMouseTransparent(true);
+        aiThinkingLabel.setStyle(
+                "-fx-background-color: #eef2f7;"
+                + "-fx-background-radius: 12;"
+                + "-fx-padding: 10 16;"
+                + "-fx-font-weight: bold;"
+                + "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 8, 0, 0, 2);"
+        );
+        StackPane.setAlignment(aiThinkingLabel, Pos.TOP_CENTER);
+        StackPane.setMargin(aiThinkingLabel, new Insets(12));
+
+        StackPane boardArea = new StackPane(boardPane, resultOverlay, aiThinkingLabel);
         boardArea.setMinSize(0, 0);
 
         // Percentages divide the space remaining after padding and the column gap.
@@ -227,16 +240,17 @@ public class ConnectFourGUI extends Application {
         stage.setTitle("Connect Four");
         stage.setScene(new Scene(root, 1000, 650));
         stage.setResizable(true);
-        stage.setMinWidth(800);
+        stage.setMinWidth(600);
+        stage.setMinHeight(600);
         stage.show();
     }
 
-    private void configureSlider(Slider slider) {
+    private void configureSlider(Slider slider, boolean snapToTicks) {
         slider.setMajorTickUnit(2);
         slider.setMinorTickCount(1);
         slider.setShowTickMarks(true);
         slider.setShowTickLabels(true);
-        slider.setSnapToTicks(true);
+        slider.setSnapToTicks(snapToTicks);
         slider.setPrefWidth(115);
         slider.setMinWidth(0);
         slider.setMaxWidth(Double.MAX_VALUE);
@@ -322,41 +336,51 @@ public class ConnectFourGUI extends Application {
         });
     }
 
-    private void setFeedback(Integer gameState, int column) {
-        switch (gameState) {
-            case 1:
-                feedback.setText("Red Won!");
-                break;
-            case -1:
-                feedback.setText("Black won!");
-                break;
-            case 0:
-                feedback.setText("Draw");
-                break;
-            case null:
-                feedback.setText("Token placed in column " + (column + 1) + ".");
-                break;
-            default:
-                break;
-        }
-    }
     /** Requests a move, reports whether it succeeded, and redraws the current state. */
     private void placeToken(int column) {
+        if (aiThinking) return;
         if (engine.placeToken(column)) {
             gameStarted.set(true);
-            setFeedback(engine.gameState(), column);
+
             if (aiOpponent.isSelected() && engine.gameState() == null
                     && engine.getCurrentPlayer() == Token.BLACK) {
                 // If the game is not over, let the AI make its move.
                 refreshBoard();
-                Integer aiColumn = engine.abSearch(searchDepth);
-                if (aiColumn != null) {
-                    engine.placeToken(aiColumn);
-                    setFeedback(engine.gameState(), aiColumn);
-                }
+                aiThinking = true;
+                
+                GameEngine searchingEngine = engine;
+                long timeLimitMillis = (long) (timeLimit * 1000);
+                Thread searchThread = new Thread(() -> {
+                    Integer aiColumn = null;
+                    try {
+                        aiColumn = searchingEngine.abSearch(timeLimitMillis);
+                    } finally {
+                        Integer result = aiColumn;
+                        Platform.runLater(() -> onAiSearchComplete(searchingEngine, result));
+                    }
+                }, "connect-four-ai-search");
+
+                searchThread.setDaemon(true);
+                searchThread.start();
+                PauseTransition showThinkingDelay = new PauseTransition(Duration.millis(500));
+                showThinkingDelay.setOnFinished(event ->
+                aiThinkingLabel.setVisible(aiThinking));
+                showThinkingDelay.play();
+                return;
             }
-        } else {
-            feedback.setText("Column " + (column + 1) + " is full or game is over.");
+        }
+        refreshBoard();
+        showGameResult();
+    }
+
+    /** Callback invoked on the JavaFX thread when the AI search completes. */
+    private void onAiSearchComplete(GameEngine searchingEngine, Integer aiColumn) {
+        aiThinking = false;
+        aiThinkingLabel.setVisible(false);
+
+        if (engine != searchingEngine) return;
+        if (aiColumn != null && engine.gameState() == null) {
+            engine.placeToken(aiColumn);
         }
         refreshBoard();
         showGameResult();
@@ -364,12 +388,12 @@ public class ConnectFourGUI extends Application {
 
     /** Starts another game using the current dimensions and search settings. */
     private void resetGame() {
+        if (aiThinking) return;
         engine.reset();
         resultShown = false;
         gameStarted.set(false);
         hideGameResult();
         hoveredColumn = -1;
-        feedback.setText("Click a column to drop a token.");
         refreshBoard();
     }
 
@@ -504,10 +528,7 @@ public class ConnectFourGUI extends Application {
 
     /** Synchronizes cell colors, the hover token, and the turn label. */
     private void refreshBoard() {
-        // Assume the board is full until at least one empty cell is found.
-        boolean full = true;
         for (int column = 0; column < engine.getBoard().getNumColumns(); column++) {
-            boolean columnFull = true;
             for (int row = 0; row < engine.getBoard().getNumRows(); row++) {
                 Token token = engine.getBoard().getToken(row, column);
                 // Empty cells are white, occupied cells use the token's color.
@@ -516,26 +537,11 @@ public class ConnectFourGUI extends Application {
                     player = token.getColor();
                 }
                 cells[row][column].setFill(Color.web(tokenColors.get(player)));
-                if (token == null) columnFull = false;
             }
-            if (!columnFull) full = false;
         }
         hoverToken.setFill(Color.web(tokenColors.get(engine.getCurrentPlayer())));
         Integer state = engine.gameState();
         hoverToken.setVisible(hoveredColumn >= 0 && state == null);
-        if (state != null && state == Token.RED) {
-            if (aiOpponent.isSelected()) status.setText("You win!");
-            else status.setText("Red wins!");
-        } else if (state != null && state == Token.BLACK) {
-            if (aiOpponent.isSelected()) status.setText("Computer wins");
-            else status.setText("Black wins!");
-        } else if (full) {
-            status.setText("Board full");
-        } else if (engine.getCurrentPlayer() == Token.RED) {
-            status.setText("Red's turn");
-        } else {
-            status.setText("Black's turn");
-        }
     }
 
     /** JavaFX Starter */

@@ -50,49 +50,65 @@ public class GameEngine {
      * @return a column, or null if depth is zero or the game is over
      * @throws IllegalArgumentException if depth is negative
      */
-    public Integer abSearch(int depth) {
-        if (depth < 0) {
-            throw new IllegalArgumentException("Search depth must be nonnegative.");
+    public Integer abSearch(long timeLimitMillis) {
+        if (timeLimitMillis < 0) {
+            throw new IllegalArgumentException("Time limit must be nonnegative.");
         }
-        if (depth == 0 || gameState() != null) {
+        if (timeLimitMillis == 0 || gameState() != null) {
             return null;
         }
 
         GameBoard searchBoard = board.copy();
-        double alpha = Double.NEGATIVE_INFINITY;
-        double beta = Double.POSITIVE_INFINITY;
         double bestScore = Double.NEGATIVE_INFINITY;
         Integer bestColumn = null;
+        long deadline = System.currentTimeMillis() + timeLimitMillis;
 
-        for (int column = 0; column < searchBoard.getNumColumns(); column++) {
-            if (searchBoard.getToken(0, column) != null) {
-                continue;
-            }
+        for (int depth = 1; depth<50; depth++) {
+            double alpha = Double.NEGATIVE_INFINITY;
+            double beta = Double.POSITIVE_INFINITY;
+            boolean depthCompleted = true;
+            double innerBest = Double.NEGATIVE_INFINITY;
+            int innerBestColumn = -1;
+            for (int column = 0; column < searchBoard.getNumColumns(); column++) {
+                if (searchBoard.getToken(0, column) != null) {
+                    continue;
+                }
+                // Keep the first legal column as a fallback even if every move loses.
+                if (bestColumn == null) {
+                    bestColumn = column;
+                }
+                int row = searchBoard.dropToken(column, new Token(currentPlayer));
+                double score;
+                try {
+                    // The opponent chooses the next move, so start with a minimizing turn.
+                    score = minimax(searchBoard, depth - 1, alpha, beta, currentPlayer, false, deadline);
+                } catch (RuntimeException e) {
+                    // Search exceeded time limit
+                    depthCompleted = false;
+                    break;
+                } finally {
+                    // Restore the board before trying another column, even if search fails.
+                    searchBoard.undoDrop(row, column);
+                }
+                if (score > innerBest) {
+                    innerBest = score;
+                    innerBestColumn = column;
+                }
+                alpha = Math.max(alpha, innerBest);
+                if (alpha >= beta) {
+                    break; // Remaining moves cannot improve the ancestor's choice.
+                }
 
-            int row = searchBoard.dropToken(column, new Token(currentPlayer));
-            double score;
-            try {
-                // The opponent chooses the next move, so start with a minimizing turn.
-                score = minimax(searchBoard, depth - 1, alpha, beta, currentPlayer, false);
-            } finally {
-                // Restore the board before trying another column, even if search fails.
-                searchBoard.undoDrop(row, column);
             }
-
-            // Keep the first legal column as a fallback even if every move loses.
-            if (bestColumn == null) {
-                bestColumn = column;
-            }
-            if (score > bestScore) {
-                bestScore = score;
-                bestColumn = column;
-            }
-
-            alpha = Math.max(alpha, bestScore);
-            if (alpha >= beta) {
+            if (depthCompleted) {
+                bestScore = innerBest;
+                bestColumn = innerBestColumn;
+            } else {
+                System.out.println("Depth " + depth + " search exceeded time limit");
                 break;
             }
         }
+
         System.out.println("Best column for player " + currentPlayer + ": " + bestColumn + " with score: " + bestScore);
         return bestColumn;
     }
@@ -109,7 +125,10 @@ public class GameEngine {
      * @return the minimax score from the specified player's perspective
      */
     private double minimax(GameBoard position, int depth, double alpha,
-            double beta, int player, boolean maximizing) {
+            double beta, int player, boolean maximizing, long deadline) {
+        if (System.currentTimeMillis() >= deadline) {
+            throw new RuntimeException("Search exceeded time limit");
+        }
         Integer state = gameState(position);
         if (depth == 0 || state != null) {
             return evalBoard(position, state, player);
@@ -135,7 +154,7 @@ public class GameEngine {
             int row = position.dropToken(column, new Token(movingPlayer));
             double score;
             try {
-                score = minimax(position, depth - 1, alpha, beta, player, !maximizing);
+                score = minimax(position, depth - 1, alpha, beta, player, !maximizing, deadline);
             } finally {
                 position.undoDrop(row, column);
             }
