@@ -6,7 +6,7 @@
 public class Token {
 
     public static final int RED = 1;
-    public static final int BLACK = -1;
+    public static final int YELLOW = -1;
 
     private int color;
 

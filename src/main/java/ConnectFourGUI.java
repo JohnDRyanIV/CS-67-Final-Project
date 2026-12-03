@@ -57,7 +57,7 @@ public class ConnectFourGUI extends Application {
     private final StackPane resultOverlay = new StackPane();
     private int hoveredColumn = -1;
 
-    private double timeLimit = 2; // Default time limit AI moves
+    private double timeLimit = 1; // Default time limit AI moves
     private boolean resultShown;
     private boolean aiThinking;
     private final RadioButton aiOpponent = new RadioButton("AI opponent");
@@ -67,7 +67,7 @@ public class ConnectFourGUI extends Application {
 
     public ConnectFourGUI() {
         tokenColors.put(Token.RED, "#dc143c");
-        tokenColors.put(Token.BLACK, "#222222");
+        tokenColors.put(Token.YELLOW, "#eccf61");
         tokenColors.put(null, "#ffffff");
     }
 
@@ -343,7 +343,7 @@ public class ConnectFourGUI extends Application {
             gameStarted.set(true);
 
             if (aiOpponent.isSelected() && engine.gameState() == null
-                    && engine.getCurrentPlayer() == Token.BLACK) {
+                    && engine.getCurrentPlayer() == Token.YELLOW) {
                 // If the game is not over, let the AI make its move.
                 refreshBoard();
                 aiThinking = true;
@@ -409,10 +409,10 @@ public class ConnectFourGUI extends Application {
             if (aiOpponent.isSelected()) title = "You win!";
             else title = "Red wins!";
             message = "Red made a winning line.";
-        } else if (state == Token.BLACK) {
+        } else if (state == Token.YELLOW) {
             if (aiOpponent.isSelected()) title = "Computer wins";
-            else title = "Black wins!";
-            message = "Black made a winning line.";
+            else title = "Yellow wins!";
+            message = "Yellow made a winning line.";
         } else {
             title = "It's a tie!";
             message = "The board is full. Neither side made a winning line.";
@@ -461,7 +461,7 @@ public class ConnectFourGUI extends Application {
             // Matching red and black tokens with an equals sign represent a tie.
             art.setFill(Color.web(tokenColors.get(Token.RED)));
             art.fillOval(5, 30, 65, 65);
-            art.setFill(Color.web(tokenColors.get(Token.BLACK)));
+            art.setFill(Color.web(tokenColors.get(Token.YELLOW)));
             art.fillOval(110, 30, 65, 65);
             art.setStroke(Color.web("#2455a4"));
             art.strokeLine(79, 53, 101, 53);

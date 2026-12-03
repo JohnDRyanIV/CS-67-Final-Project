@@ -25,7 +25,7 @@ public class GameBoard {
         setNumColumns(columns);
         this.connect = connect;
         board = new Token[rows][columns];
-        tokenSymbols.put(Token.BLACK, "⚫");
+        tokenSymbols.put(Token.YELLOW, "⚫");
         tokenSymbols.put(Token.RED, "🔴");
         tokenSymbols.put(null, "⚪");
     }

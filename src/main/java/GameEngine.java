@@ -30,7 +30,7 @@ public class GameEngine {
         }
         // Switch active player turn
         if (gameState() == null && currentPlayer == Token.RED) {
-            currentPlayer = Token.BLACK;
+            currentPlayer = Token.YELLOW;
         } else {
             currentPlayer = Token.RED;
         }

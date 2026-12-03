@@ -12,3 +12,4 @@ public class Launcher {
         Application.launch(ConnectFourGUI.class, args);
     }
 }
+    
